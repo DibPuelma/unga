@@ -516,6 +516,8 @@ model Reports {
   descriptionByScope             Json?            @default("{}")
   generalCommentPosition         String?
   observationsByCore             Json?            @default("{}")
+  /// Qualitative texts per time period: { [diagnosis|firstSemester|secondSemester]: { summary, descriptionByScope, observationsByCore } }
+  textsByTimePeriod              Json?            @default("{}")
   createdAt                      DateTime         @default(now())
   updatedAt                      DateTime         @updatedAt
   Classes                        Classes          @relation(fields: [classroomId], references: [id])

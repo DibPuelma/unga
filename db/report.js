@@ -1,6 +1,7 @@
 import prisma from './prisma';
 import { parseObservationAssets } from './observation';
 import { withParsedAssets } from './user';
+import { getStoredTextsByTimePeriod, sanitizeTextsByTimePeriod } from 'src/helpers/reportTexts';
 
 export const getOrCreateStudentLastReport = async (student, classroom, userId) => {
   let report = await prisma.reports.findUnique({
@@ -79,26 +80,39 @@ export const getOrCreateStudentLastReport = async (student, classroom, userId) =
     }
   }
 
-  // Transform observationsByCore if it exists
-  let observationsByCore = {};
-  if (report.observationsByCore && typeof report.observationsByCore === 'object') {
-    const coreIds = Object.keys(report.observationsByCore);
-    for (const coreId of coreIds) {
-      const observationIds = report.observationsByCore[coreId] || [];
-      const observations = await prisma.observations.findMany({
-        where: {
-          id: { in: observationIds },
-        },
-        include: {
-          users: true,
-        },
-      });
-      observationsByCore[coreId] = observations.map((obs) => ({
-        ...obs,
-        assets: parseObservationAssets(obs.assets),
-      }));
-    }
-  }
+  // Swap the stored observation ids for the full observations, per time period.
+  const storedTextsByTimePeriod = getStoredTextsByTimePeriod(report);
+  const allObservationIds = [...new Set(
+    Object.values(storedTextsByTimePeriod).flatMap((texts) => (
+      Object.values(texts?.observationsByCore || {}).flat()
+    ))
+  )];
+  const observations = allObservationIds.length > 0
+    ? await prisma.observations.findMany({
+      where: { id: { in: allObservationIds } },
+      include: { users: true },
+    })
+    : [];
+  const observationsById = Object.fromEntries(observations.map((obs) => [
+    obs.id,
+    { ...obs, teacher: obs.users, assets: parseObservationAssets(obs.assets) },
+  ]));
+  const textsByTimePeriod = Object.fromEntries(
+    Object.entries(storedTextsByTimePeriod).map(([timePeriod, texts]) => [
+      timePeriod,
+      {
+        ...(typeof texts?.showInPdf === 'boolean' ? { showInPdf: texts.showInPdf } : {}),
+        summary: texts?.summary || '',
+        descriptionByScope: texts?.descriptionByScope || {},
+        observationsByCore: Object.fromEntries(
+          Object.entries(texts?.observationsByCore || {}).map(([coreId, ids]) => [
+            coreId,
+            (ids || []).map((id) => observationsById[id]).filter(Boolean),
+          ])
+        ),
+      },
+    ])
+  );
 
   return JSON.parse(JSON.stringify({
     ...report,
@@ -109,13 +123,14 @@ export const getOrCreateStudentLastReport = async (student, classroom, userId) =
     },
     institution: report.Institutions,
     student: report.Students,
-    observationsByCore,
+    textsByTimePeriod,
   }));
 }
 
 export const updateReport = async (data) => {
   const {
     id,
+    textsByTimePeriod,
     summary,
     descriptionByScope,
     generalCommentPosition,
@@ -124,12 +139,17 @@ export const updateReport = async (data) => {
     download,
   } = data;
 
-  const updateData = {
-    summary,
-    descriptionByScope: descriptionByScope || {},
-    generalCommentPosition,
-    observationsByCore: observationsByCore || {},
-  };
+  const updateData = {};
+  if (textsByTimePeriod !== undefined) {
+    updateData.textsByTimePeriod = sanitizeTextsByTimePeriod(textsByTimePeriod);
+  }
+  // Legacy single-period fields: only an editor opened before per-period texts shipped
+  // still sends them. Never blank them when they are missing — they are the backup of
+  // the texts written before the split.
+  if (summary !== undefined) updateData.summary = summary;
+  if (descriptionByScope !== undefined) updateData.descriptionByScope = descriptionByScope || {};
+  if (generalCommentPosition !== undefined) updateData.generalCommentPosition = generalCommentPosition;
+  if (observationsByCore !== undefined) updateData.observationsByCore = observationsByCore || {};
 
   if (!download) {
     updateData.updatedAt = new Date();
