@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Box, FormControlLabel, Grid, Snackbar, Stack, Switch, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { Alert, Box, Checkbox, FormControlLabel, Grid, Snackbar, Stack, Switch, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { LoadingButton } from '@mui/lab';
 import { Download, Home, Language, Mail, Phone, SaveOutlined, WhatsApp } from '@mui/icons-material';
 import moment from 'moment';
@@ -35,6 +35,7 @@ import AdvancementCalculationService from 'services/AdvancementCalculationServic
 import { useReactToPrint } from 'react-to-print';
 import PlansService from 'services/PlansService';
 import { pickSigner, serializeForNextProps } from 'src/helpers/businessLogic';
+import { LEGACY_TIME_PERIOD_KEY, TIME_PERIOD_KEYS, emptyTimePeriodTexts, hasWrittenTexts, isShownInPdf } from 'src/helpers/reportTexts';
 
 export async function getServerSideProps(context) {
   const [isAuthorizedValue, returnValue, session] = await isAuthorized(context, PlansService.INSTITUTIONAL_ONLY);
@@ -141,16 +142,56 @@ export default function Report({
     evaluatedObjective,
     setEvaluatedObjective,
   } = useContext(AdvancedReportContext);
-  const [summaryText, setSummaryText] = useState(report?.summary || '');
-  const [descriptionByScope, setDescriptionByScope] = useState(
-    report?.descriptionByScope || getScopesObjectWithStrings(institution.methodology)
+  // Periods whose texts can be written: the active ones, in their configured order.
+  const editableTimePeriodKeys = useMemo(() => {
+    const keys = Object.keys(activeTimePeriods);
+    return keys.length > 0 ? keys : [LEGACY_TIME_PERIOD_KEY];
+  }, [activeTimePeriods]);
+  const emptyTexts = () => emptyTimePeriodTexts(getScopesObjectWithStrings(institution.methodology));
+  const [textsByTimePeriod, setTextsByTimePeriod] = useState(() => {
+    const stored = report?.textsByTimePeriod || {};
+    return Object.fromEntries(Object.entries(stored).map(([key, texts]) => [
+      key,
+      {
+        ...emptyTexts(),
+        ...texts,
+        descriptionByScope: { ...emptyTexts().descriptionByScope, ...(texts.descriptionByScope || {}) },
+      },
+    ]));
+  });
+  // Teachers usually write the most recent period, so start there.
+  const [editingTimePeriod, setEditingTimePeriod] = useState(
+    editableTimePeriodKeys[editableTimePeriodKeys.length - 1]
   );
+  const currentTexts = textsByTimePeriod[editingTimePeriod] || emptyTexts();
+  const summaryText = currentTexts.summary;
+  const descriptionByScope = currentTexts.descriptionByScope;
+  const selectedObservationsByCore = currentTexts.observationsByCore;
+  const updateCurrentTexts = (changes) => setTextsByTimePeriod((previous) => ({
+    ...previous,
+    [editingTimePeriod]: { ...(previous[editingTimePeriod] || emptyTexts()), ...changes },
+  }));
+  const timePeriodName = (key) => (
+    classroomReportConfiguration.timePeriods?.[key]?.name || activeTimePeriods[key]?.name || key
+  );
+  // Every period with something written, active or not, so the teacher can pick which go in the PDF.
+  const writtenTimePeriodKeys = useMemo(() => (
+    TIME_PERIOD_KEYS.filter((key) => hasWrittenTexts(textsByTimePeriod[key]))
+  ), [textsByTimePeriod]);
+  const showsInPdf = (key) => isShownInPdf(textsByTimePeriod[key], !!activeTimePeriods[key]);
+  const handleShowInPdfChange = (key, checked) => setTextsByTimePeriod((previous) => ({
+    ...previous,
+    [key]: { ...(previous[key] || emptyTexts()), showInPdf: checked },
+  }));
+  // Texts printed in the report: the written periods the teacher chose, in period order.
+  const printableTextsByTimePeriod = writtenTimePeriodKeys
+    .filter(showsInPdf)
+    .map((key) => ({ key, name: timePeriodName(key), ...textsByTimePeriod[key] }));
   // const [PDFGenerationLoading, setPDFGenerationLoading] = useState(false);
   const [saveChangesLoading, setSaveChangesLoading] = useState(false);
   const [saveChangesError, setSaveChangesError] = useState(false);
   const [saveChangesSuccess, setSaveChangesSuccess] = useState(false);
   const [downloadError, setDownloadError] = useState(false);
-  const [selectedObservationsByCore, setSelectedObservationsByCore] = useState(report.observationsByCore || {})
   const [mainTab, setMainTab] = useState('summary');
   const [coreTab, setCoreTab] = useState(0);
   const [reportUrl, setReportUrl] = useState('');
@@ -158,6 +199,9 @@ export default function Report({
   const downloadTimeoutRef = useRef();
   const timePeriods = useMemo(() => Object.values(activeTimePeriods), [activeTimePeriods]);
   const reportDate = useMemo(() => moment(), [])
+  const editingTimePeriodLabel = editableTimePeriodKeys.length > 1
+    ? ` (${activeTimePeriods[editingTimePeriod]?.name || editingTimePeriod})`
+    : '';
 
   useEffect(() => {
     setReportOptions(reportOptions);
@@ -203,19 +247,21 @@ export default function Report({
     getCoresByScope(coresWithAdvancement, institution.methodology)
   ), [coresWithAdvancement])
 
-  const handleSummaryText = ({ target: { value } }) => setSummaryText(value);
+  const handleSummaryText = ({ target: { value } }) => updateCurrentTexts({ summary: value });
 
   const handleScopeText = ({ target: { value, name } }) => {
-    const newScopesTexts = { ...descriptionByScope };
-    newScopesTexts[name] = value;
-    setDescriptionByScope(newScopesTexts);
+    updateCurrentTexts({ descriptionByScope: { ...descriptionByScope, [name]: value } });
   };
 
   const handleObservationSelection = (coreId, selectedObservations) => {
-    const newSelectedObservationsByCore = { ...selectedObservationsByCore };
-    newSelectedObservationsByCore[coreId] = selectedObservations;
-    setSelectedObservationsByCore(newSelectedObservationsByCore);
+    updateCurrentTexts({
+      observationsByCore: { ...selectedObservationsByCore, [coreId]: selectedObservations },
+    });
   }
+
+  const handleEditingTimePeriodChange = (_, newValue) => {
+    if (newValue) setEditingTimePeriod(newValue);
+  };
 
   const handleSaveChanges = ({ showState = true, download = false }) => {
     if (showState) {
@@ -224,14 +270,24 @@ export default function Report({
       setSaveChangesLoading(true);
     }
     const studentId = student.id;
-    const observationsIdsByCore = {};
-    Object.entries(selectedObservationsByCore).forEach(([coreId, observations]) => {
-      observationsIdsByCore[coreId] = observations.map((observation) => observation.id);
-    })
+    const textsToSave = Object.fromEntries(
+      Object.entries(textsByTimePeriod).map(([key, texts]) => [
+        key,
+        {
+          ...(typeof texts.showInPdf === 'boolean' ? { showInPdf: texts.showInPdf } : {}),
+          summary: texts.summary,
+          descriptionByScope: texts.descriptionByScope,
+          observationsByCore: Object.fromEntries(
+            Object.entries(texts.observationsByCore || {}).map(([coreId, observations]) => [
+              coreId,
+              observations.map((observation) => observation.id),
+            ])
+          ),
+        },
+      ])
+    );
     axios.patch(`/api/classrooms/${classroom.id}/students/${studentId}/reports/${report.id}`, {
-      summary: summaryText,
-      descriptionByScope,
-      observationsByCore: observationsIdsByCore,
+      textsByTimePeriod: textsToSave,
       download,
     })
       .then(() => {
@@ -404,10 +460,8 @@ export default function Report({
             mainTeacher={mainTeacher}
             coresWithAdvancement={coresWithAdvancement}
             coresByScopes={coresByScopes}
-            descriptionByScope={descriptionByScope}
+            textsByTimePeriod={printableTextsByTimePeriod}
             timePeriods={timePeriods}
-            summaryText={summaryText}
-            observationsByCore={selectedObservationsByCore}
             currentUser={currentUser}
             principal={principal}
             coordinator={coordinator}
@@ -442,6 +496,55 @@ export default function Report({
                 Guardar
               </LoadingButton>
             </Stack>
+            {editableTimePeriodKeys.length > 1 && (
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                spacing={{ xs: 1, sm: 2 }}
+                alignItems={{ xs: 'flex-start', sm: 'center' }}
+                mb={2}
+              >
+                <Typography variant="subtitle2">Comentarios del periodo</Typography>
+                <ToggleButtonGroup
+                  value={editingTimePeriod}
+                  exclusive
+                  size="small"
+                  color="primary"
+                  onChange={handleEditingTimePeriodChange}
+                  aria-label="Periodo de los comentarios"
+                >
+                  {editableTimePeriodKeys.map((key) => (
+                    <ToggleButton value={key} key={key}>
+                      {activeTimePeriods[key]?.name || key}
+                    </ToggleButton>
+                  ))}
+                </ToggleButtonGroup>
+              </Stack>
+            )}
+            {writtenTimePeriodKeys.length > 0 && (
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                spacing={{ xs: 0, sm: 2 }}
+                alignItems={{ xs: 'flex-start', sm: 'center' }}
+                mb={2}
+              >
+                <Typography variant="subtitle2">Comentarios que salen en el PDF</Typography>
+                <Stack direction="row" flexWrap="wrap">
+                  {writtenTimePeriodKeys.map((key) => (
+                    <FormControlLabel
+                      key={key}
+                      label={timePeriodName(key)}
+                      control={(
+                        <Checkbox
+                          size="small"
+                          checked={showsInPdf(key)}
+                          onChange={({ target: { checked } }) => handleShowInPdfChange(key, checked)}
+                        />
+                      )}
+                    />
+                  ))}
+                </Stack>
+              </Stack>
+            )}
             <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
               <Tabs
                 value={mainTab}
@@ -627,7 +730,7 @@ export default function Report({
                       multiline
                       fullWidth
                       variant="outlined"
-                      label={`Comentarios generales para ${student.firstName}`}
+                      label={`Comentarios generales para ${student.firstName}${editingTimePeriodLabel}`}
                       value={summaryText}
                       minRows={4}
                       maxRows={4}
@@ -645,8 +748,8 @@ export default function Report({
                     multiline
                     fullWidth
                     variant="outlined"
-                    label={`Comentarios cualitativos`}
-                    value={descriptionByScope[scope]}
+                    label={`Comentarios cualitativos${editingTimePeriodLabel}`}
+                    value={descriptionByScope[scope] || ''}
                     name={scope}
                     minRows={4}
                     maxRows={4}
@@ -682,11 +785,8 @@ export default function Report({
                 </Box>
                 {cores.filter((_, i) => i === coreTab).map((core) => {
                   const coreId = core.id;
-                  const featuredIds = report.observationsByCore && report.observationsByCore[coreId] ?
-                    report.observationsByCore[coreId].map((observation) => observation.id) :
-                    [];
-                  const featuredObservations = report.observationsByCore && report.observationsByCore[coreId] ?
-                    report.observationsByCore[coreId] : [];
+                  const featuredObservations = selectedObservationsByCore[coreId] || [];
+                  const featuredIds = featuredObservations.map((observation) => observation.id);
                   return (
                     <Box px={2} mb={12} key={core.id}>
                       <CoreReportDetail
@@ -694,7 +794,7 @@ export default function Report({
                         core={core}
                         timePeriods={timePeriods}
                       />
-                      <Box mb={4}>
+                      <Box mb={4} key={`${editingTimePeriod}-${coreId}`}>
                         <FeaturedObservations
                           handleObservationSelection={
                             (selectedObservations) => handleObservationSelection(coreId, selectedObservations)

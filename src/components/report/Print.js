@@ -19,10 +19,9 @@ export default function PrintReport({
   mainTeacher,
   coresWithAdvancement,
   coresByScopes,
-  descriptionByScope,
+  // [{ key, name, summary, descriptionByScope, observationsByCore }] for each active period with texts.
+  textsByTimePeriod = [],
   timePeriods,
-  summaryText,
-  observationsByCore,
   currentUser,
   principal,
   coordinator,
@@ -34,6 +33,19 @@ export default function PrintReport({
 }) {
   const [attendanceFinishedRendering, setAttendanceFinishedRendering] = useState(false);
   const backgroundGray = '#f5f5f5';
+  // Label texts with their period unless the report covers a single period and the
+  // texts are that period's: then the label would only repeat the obvious.
+  const showPeriodNames = textsByTimePeriod.length > 1 || (
+    textsByTimePeriod.length === 1 &&
+    !(timePeriods.length === 1 && timePeriods[0]?.name === textsByTimePeriod[0].name)
+  );
+  const summaries = textsByTimePeriod.filter((texts) => texts.summary?.trim());
+  const scopeDescriptions = (scope) => textsByTimePeriod.filter(
+    (texts) => texts.descriptionByScope?.[scope]?.trim()
+  );
+  const featuredObservations = (coreId) => textsByTimePeriod.filter(
+    (texts) => texts.observationsByCore?.[coreId]?.length > 0
+  );
 
   useEffect(() => {
     if (!classroomReportConfiguration.showAttendance) {
@@ -254,9 +266,16 @@ export default function PrintReport({
               <Typography variant="h5" textAlign="center">
                 <b>Comentarios generales</b>
               </Typography>
-              <Typography textAlign="justify" whiteSpace="pre-line">
-                {summaryText}
-              </Typography>
+              {summaries.map((texts) => (
+                <Box key={texts.key}>
+                  {showPeriodNames && (
+                    <Typography variant="subtitle1" fontWeight="bold" mb={0.5}>{texts.name}</Typography>
+                  )}
+                  <Typography textAlign="justify" whiteSpace="pre-line">
+                    {texts.summary}
+                  </Typography>
+                </Box>
+              ))}
             </Stack>
           </Grid>
         </Grid>
@@ -268,12 +287,17 @@ export default function PrintReport({
           <Box key={scope} mt="1cm">
             <Box sx={{ breakInside: 'avoid' }}>
               <Typography variant="h4" mb={4} textAlign="center"><b>{scope}</b></Typography>
-              {descriptionByScope[scope] && (
-                <Stack sx={{ backgroundColor: backgroundGray }} direction="row" alignItems="flex-start" px={6} py={2} spacing={4} mb={6}>
-                  <Typography variant="h6" flex={1} lineHeight={1.3}><b>Comentarios</b></Typography>
-                  <Typography flex={3} textAlign="justify" whiteSpace="pre-line">{descriptionByScope[scope]}</Typography>
+              {scopeDescriptions(scope).map((texts) => (
+                <Stack key={texts.key} sx={{ backgroundColor: backgroundGray }} direction="row" alignItems="flex-start" px={6} py={2} spacing={4} mb={showPeriodNames ? 2 : 6}>
+                  <Typography variant="h6" flex={1} lineHeight={1.3}>
+                    <b>Comentarios</b>
+                    {showPeriodNames && (
+                      <Typography component="span" display="block" fontWeight="bold">{texts.name}</Typography>
+                    )}
+                  </Typography>
+                  <Typography flex={3} textAlign="justify" whiteSpace="pre-line">{texts.descriptionByScope[scope]}</Typography>
                 </Stack>
-              )}
+              ))}
             </Box>
             <Box my={2}>
               {cores.map((core, j) => (
@@ -286,21 +310,22 @@ export default function PrintReport({
                       timePeriods={timePeriods}
                     />
                   </Box>
-                  {observationsByCore[core.id] &&
-                    observationsByCore[core.id].length > 0 && (
-                      <Stack direction="row" alignItems="center" px={6} py={1} spacing={2} sx={{ backgroundColor: backgroundGray, breakInside: 'avoid' }}>
-                        <Star color="info" />
-                        <Stack direction="row" alignItems="center" spacing={4}>
-                          <Typography variant="subtitle2">Observaciones destacadas</Typography>
-                          <ObservationsList
-                            observations={observationsByCore[core.id]}
-                            columns={1}
-                            noSearch
-                            report
-                          />
-                        </Stack>
+                  {featuredObservations(core.id).map((texts) => (
+                    <Stack key={texts.key} direction="row" alignItems="center" px={6} py={1} spacing={2} sx={{ backgroundColor: backgroundGray, breakInside: 'avoid' }}>
+                      <Star color="info" />
+                      <Stack direction="row" alignItems="center" spacing={4}>
+                        <Typography variant="subtitle2">
+                          Observaciones destacadas{showPeriodNames ? ` (${texts.name})` : ''}
+                        </Typography>
+                        <ObservationsList
+                          observations={texts.observationsByCore[core.id]}
+                          columns={1}
+                          noSearch
+                          report
+                        />
                       </Stack>
-                    )}
+                    </Stack>
+                  ))}
                 </Box>
               ))}
             </Box>
