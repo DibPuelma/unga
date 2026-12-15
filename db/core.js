@@ -84,157 +84,113 @@ export const getCore = async (coreId) => {
   return core;
 }
 
-// Complex query functions - simplified versions
-export const getCoresWithLevelsOfAchievementByObjectiveAndSubObjective = async (institutionId, classroomId, startDate, endDate) => {
-  // Fetch students for the classroom to populate studentsLevelOfAchievement
-  const students = await prisma.students.findMany({
-    where: {
-      classId: classroomId,
-      deactivatedAt: null,
-      deletedAt: null,
-    },
+// Latest evaluation per (itemId, studentId). `evaluations` must come ordered by createdAt desc.
+const latestEvaluationByItemAndStudent = (evaluations, itemKey) => {
+  const latest = new Map();
+  evaluations.forEach((evaluation) => {
+    const key = `${evaluation[itemKey]},${evaluation.studentId}`;
+    if (!latest.has(key)) latest.set(key, evaluation);
   });
+  return latest;
+};
 
-  // Fetch default level of achievement
-  const defaultLevel = await prisma.levelsOfAchievement.findFirst({
-    where: {
-      institutionId,
-      value: 0,
-    },
-  });
+const sortByPositionNullsLast = (items) => [...items].sort((a, b) => {
+  if (a.position === null && b.position === null) return 0;
+  if (a.position === null) return 1;
+  if (b.position === null) return -1;
+  return (a.position || 0) - (b.position || 0);
+});
 
-  const cores = await prisma.cores.findMany({
-    where: { institutionId },
-    include: {
-      Objectives: {
-        where: {
-          deletedAt: null,
-          Classes: {
-            some: { id: classroomId },
+// Cores of a classroom with, per objective and sub-objective, the latest level of achievement
+// of each active student between startDate and endDate. Used by the classroom summary
+// (pages/classes/[classroomId]/cores) and by one core's page (pass coreId).
+//
+// It loads only the latest evaluation per student, with a few columns. The old version
+// loaded every evaluation with its relations and nested the whole core inside each
+// objective, which built ~450 MB per large classroom and made the page return a 500.
+export const getCoresWithLevelsOfAchievementByObjectiveAndSubObjective = async (institutionId, classroomId, startDate, endDate, coreId = null) => {
+  const [students, levelsOfAchievement, cores] = await Promise.all([
+    prisma.students.findMany({
+      where: { classId: classroomId, deactivatedAt: null, deletedAt: null },
+    }),
+    prisma.levelsOfAchievement.findMany({ where: { institutionId } }),
+    prisma.cores.findMany({
+      where: coreId ? { institutionId, id: coreId } : { institutionId },
+      include: {
+        Objectives: {
+          where: { deletedAt: null, Classes: { some: { id: classroomId } } },
+          include: {
+            SubObjectives: {
+              where: { deletedAt: null, Classes: { some: { id: classroomId } } },
+            },
           },
         },
-        include: {
-          SubObjectives: {
-            where: {
-              deletedAt: null,
-              Classes: {
-                some: { id: classroomId },
-              },
-            },
-            include: {
-              Cores: true,
-              Objectives: {
-                include: { ObjectiveLevels: { include: { Levels: true } } },
-              },
-              SubObjectivesEvaluations: {
-                where: {
-                  studentId: { in: students.map((s) => s.id) },
-                  createdAt: {
-                    gte: new Date(startDate),
-                    lte: new Date(endDate),
-                  },
-                },
-                include: {
-                  Students: true,
-                  LevelsOfAchievement_SubObjectivesEvaluations_levelOfAchievementIdToLevelsOfAchievement: true,
-                },
-                orderBy: { createdAt: 'desc' },
-              },
-            },
-          },
-          Evaluations: {
-            where: {
-              studentId: { in: students.map((s) => s.id) },
-              createdAt: {
-                gte: new Date(startDate),
-                lte: new Date(endDate),
-              },
-            },
-            include: {
-              Students: true,
-              LevelsOfAchievement_Evaluations_levelOfAchievementIdToLevelsOfAchievement: true,
-            },
-            orderBy: { createdAt: 'desc' },
-          },
-                  },
       },
-    },
+    }),
+  ]);
+
+  const studentIds = students.map((s) => s.id);
+  const objectiveIds = cores.flatMap((core) => core.Objectives.map((obj) => obj.id));
+  const subObjectiveIds = cores.flatMap((core) => core.Objectives.flatMap((obj) => obj.SubObjectives.map((so) => so.id)));
+  const dateRange = { gte: new Date(startDate), lte: new Date(endDate) };
+  const evaluationSelect = { studentId: true, levelOfAchievementId: true, createdAt: true };
+
+  const [evaluations, subObjectiveEvaluations] = await Promise.all([
+    objectiveIds.length && studentIds.length
+      ? prisma.evaluations.findMany({
+        where: { objectiveId: { in: objectiveIds }, studentId: { in: studentIds }, createdAt: dateRange },
+        select: { ...evaluationSelect, objectiveId: true },
+        orderBy: { createdAt: 'desc' },
+      })
+      : [],
+    subObjectiveIds.length && studentIds.length
+      ? prisma.subObjectivesEvaluations.findMany({
+        where: { subObjectiveId: { in: subObjectiveIds }, studentId: { in: studentIds }, createdAt: dateRange },
+        select: { ...evaluationSelect, subObjectiveId: true },
+        orderBy: { createdAt: 'desc' },
+      })
+      : [],
+  ]);
+
+  const levelOfAchievementById = new Map(levelsOfAchievement.map((loa) => [loa.id, loa]));
+  const defaultLevel = levelsOfAchievement.find((loa) => loa.value === 0) || null;
+  const latestObjectiveEvaluation = latestEvaluationByItemAndStudent(evaluations, 'objectiveId');
+  const latestSubObjectiveEvaluation = latestEvaluationByItemAndStudent(subObjectiveEvaluations, 'subObjectiveId');
+  const studentsWithFullName = students.map((student) => ({
+    ...student,
+    fullName: `${student.firstName} ${student.lastName}`,
+  }));
+
+  const buildStudentsLevelOfAchievement = (itemId, latestByItemAndStudent) => studentsWithFullName.map((student) => {
+    const evaluation = latestByItemAndStudent.get(`${itemId},${student.id}`);
+    return {
+      student,
+      levelOfAchievement: evaluation
+        ? levelOfAchievementById.get(evaluation.levelOfAchievementId) || null
+        : defaultLevel,
+      evaluatedAt: evaluation?.createdAt || null,
+    };
   });
 
-  // Return Prisma results with proper structure, transforming to lowercase for backward compatibility
-  return JSON.parse(JSON.stringify(cores.map((core) => ({
+  return JSON.parse(JSON.stringify(cores.map(({ Objectives, ...core }) => ({
     ...core,
-    objectives: core.Objectives.map((obj) => {
-      // Transform sub-objectives to include studentsLevelOfAchievement and parent objective
-      // Sort sub-objectives by position (null positions go to the end)
-      const sortedSubObjectives = [...obj.SubObjectives].sort((a, b) => {
-        if (a.position === null && b.position === null) return 0;
-        if (a.position === null) return 1;
-        if (b.position === null) return -1;
-        return (a.position || 0) - (b.position || 0);
-      });
-
-      const transformedSubObjectives = sortedSubObjectives.map((subObj) => {
-        const studentsLevelOfAchievement = students.map((student) => {
-          const evaluation = subObj.SubObjectivesEvaluations.find((e) => e.studentId === student.id);
-          return {
-            student: {
-              ...student,
-              fullName: `${student.firstName} ${student.lastName}`,
-            },
-            levelOfAchievement: evaluation
-              ? evaluation.LevelsOfAchievement_SubObjectivesEvaluations_levelOfAchievementIdToLevelsOfAchievement
-              : defaultLevel || null,
-            evaluatedAt: evaluation?.createdAt || null,
-          };
-        });
-
-        return {
-          ...subObj,
-          objective: subObj.Objectives, // Include parent objective relation
-          core: subObj.Cores,
-          studentsLevelOfAchievement,
-          evaluations: subObj.SubObjectivesEvaluations.map(e => ({
-            ...e,
-            student: e.Students,
-            levelOfAchievement: e.LevelsOfAchievement_SubObjectivesEvaluations_levelOfAchievementIdToLevelsOfAchievement,
-          })),
-        };
-      });
-
-      // Create studentsLevelOfAchievement for all students, matching sub-objectives pattern
-      const studentsLevelOfAchievement = students.map((student) => {
-        const evaluation = obj.Evaluations.find((e) => e.studentId === student.id);
-        return {
-          student: {
-            ...student,
-            fullName: `${student.firstName} ${student.lastName}`,
-          },
-          levelOfAchievement: evaluation
-            ? evaluation.LevelsOfAchievement_Evaluations_levelOfAchievementIdToLevelsOfAchievement
-            : defaultLevel || null,
-          evaluatedAt: evaluation?.createdAt || null,
-        };
-      });
-
-      return {
-        ...obj,
-        core: core,
-        subObjectives: transformedSubObjectives || [], // Ensure it's always an array
-        studentsLevelOfAchievement,
-        evaluations: obj.Evaluations.map(e => ({
-          ...e,
-          student: e.Students,
-          levelOfAchievement: e.LevelsOfAchievement_Evaluations_levelOfAchievementIdToLevelsOfAchievement,
-        })),
-      };
-    }),
+    objectives: Objectives.map(({ SubObjectives, ...obj }) => ({
+      ...obj,
+      core,
+      subObjectives: sortByPositionNullsLast(SubObjectives).map((subObj) => ({
+        ...subObj,
+        objective: obj,
+        core,
+        studentsLevelOfAchievement: buildStudentsLevelOfAchievement(subObj.id, latestSubObjectiveEvaluation),
+      })),
+      studentsLevelOfAchievement: buildStudentsLevelOfAchievement(obj.id, latestObjectiveEvaluation),
+    })),
   }))));
 }
 
 export const getCoreWithLevelsOfAchievementByObjectiveAndSubObjective = async (coreId, institutionId, classroomId, startDate, endDate) => {
-  const coresResult = await getCoresWithLevelsOfAchievementByObjectiveAndSubObjective(institutionId, classroomId, startDate, endDate);
-  return coresResult.find((c) => c.id === coreId) || null;
+  const coresResult = await getCoresWithLevelsOfAchievementByObjectiveAndSubObjective(institutionId, classroomId, startDate, endDate, coreId);
+  return coresResult[0] || null;
 }
 
 export const getCoresWithLevelsOfAchievementByStudent = async ({ institutionId, studentId, startDate, endDate }) => {
@@ -275,11 +231,13 @@ export const getCoresWithLevelsOfAchievementByStudent = async ({ institutionId, 
     },
   });
 
-  // Return Prisma results, transforming to lowercase for backward compatibility
-  return JSON.parse(JSON.stringify(cores.map((core) => {
+  // Return Prisma results, transforming to lowercase for backward compatibility.
+  // Each objective gets the core without its objectives: nesting the full core inside
+  // every objective repeated all objectives once per objective.
+  return JSON.parse(JSON.stringify(cores.map(({ Objectives, ...core }) => {
     return {
       ...core,
-      objectives: core.Objectives.map((obj) => {
+      objectives: Objectives.map((obj) => {
         const latestEval = obj.Evaluations[0];
         return {
           ...obj,
@@ -406,86 +364,105 @@ export const getInstitutionCoresWithObjectives = async (institutionId) => {
   })));
 }
 
+// Loads, with a few columns, what computeCoresAdvancement needs for one classroom between
+// startDate and endDate. Load once and compute many date cuts in memory (see
+// AdvancementCalculationService.getCoresWithMonthlyAdvancement).
+export const getCoresAdvancementData = async (institutionId, classroomId, startDate, endDate) => {
+  const [students, cores, levelsOfAchievement] = await Promise.all([
+    prisma.students.findMany({
+      where: { classId: classroomId, deactivatedAt: null, deletedAt: null },
+      select: { id: true },
+    }),
+    prisma.cores.findMany({
+      where: { institutionId },
+      include: {
+        Objectives: {
+          where: { deletedAt: null, Classes: { some: { id: classroomId } } },
+          select: { id: true },
+        },
+      },
+    }),
+    prisma.levelsOfAchievement.findMany({
+      where: { institutionId },
+      select: { value: true },
+    }),
+  ]);
+
+  const studentIds = students.map((s) => s.id);
+  const objectiveIds = cores.flatMap((core) => core.Objectives.map((obj) => obj.id));
+  const evaluations = objectiveIds.length && studentIds.length
+    ? await prisma.evaluations.findMany({
+      where: {
+        objectiveId: { in: objectiveIds },
+        studentId: { in: studentIds },
+        createdAt: { gte: new Date(startDate), lte: new Date(endDate) },
+      },
+      select: {
+        objectiveId: true,
+        studentId: true,
+        createdAt: true,
+        LevelsOfAchievement_Evaluations_levelOfAchievementIdToLevelsOfAchievement: { select: { value: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    })
+    : [];
+
+  return {
+    cores,
+    studentIds,
+    evaluations: evaluations.map((evaluation) => ({
+      objectiveId: evaluation.objectiveId,
+      studentId: evaluation.studentId,
+      createdAt: evaluation.createdAt,
+      value: evaluation.LevelsOfAchievement_Evaluations_levelOfAchievementIdToLevelsOfAchievement.value,
+    })),
+    maxValue: Math.max(...levelsOfAchievement.map((l) => l.value), 0),
+  };
+}
+
+// Advancement per core using, for each objective and student, the latest evaluation
+// between startDate and endDate. `data` comes from getCoresAdvancementData.
+export const computeCoresAdvancement = ({ cores, studentIds, evaluations, maxValue }, startDate, endDate) => {
+  const start = new Date(startDate).getTime();
+  const end = new Date(endDate).getTime();
+  const latestValue = new Map();
+  evaluations.forEach((evaluation) => {
+    const time = evaluation.createdAt.getTime();
+    if (time < start || time > end) return;
+    const key = `${evaluation.objectiveId},${evaluation.studentId}`;
+    if (!latestValue.has(key)) latestValue.set(key, evaluation.value);
+  });
+
+  return cores.map(({ Objectives, ...core }) => {
+    const possibleEvaluations = Objectives.length * studentIds.length;
+    let totalEvaluations = 0;
+    let totalValue = 0;
+    Objectives.forEach((obj) => {
+      studentIds.forEach((studentId) => {
+        const value = latestValue.get(`${obj.id},${studentId}`) || 0;
+        if (value > 0) totalEvaluations += 1;
+        totalValue += value;
+      });
+    });
+
+    return {
+      ...core,
+      advancement: totalEvaluations > 0 ? totalValue / (totalEvaluations * maxValue) : 0,
+      possibleEvaluations,
+      totalEvaluations,
+      completeness: possibleEvaluations > 0 ? totalEvaluations / possibleEvaluations : 0,
+    };
+  });
+}
+
 export const getAllCoresWithAdvancement = async (
   institutionId,
   classroomId,
   startDate = moment().startOf('year').format('YYYY-MM-DD'),
   endDate = moment().add(1, 'day').format('YYYY-MM-DD'),
 ) => {
-  const students = await prisma.students.findMany({
-    where: {
-      classId: classroomId,
-      deactivatedAt: null,
-      deletedAt: null,
-    },
-  });
-
-  const cores = await prisma.cores.findMany({
-    where: { institutionId },
-    include: {
-      Objectives: {
-        where: {
-          deletedAt: null,
-          Classes: {
-            some: { id: classroomId },
-          },
-        },
-        include: {
-          Evaluations: {
-            where: {
-              studentId: { in: students.map((s) => s.id) },
-              createdAt: {
-                gte: new Date(startDate),
-                lte: new Date(endDate),
-              },
-            },
-            include: {
-              Students: true,
-              LevelsOfAchievement_Evaluations_levelOfAchievementIdToLevelsOfAchievement: true,
-            },
-            orderBy: { createdAt: 'desc' },
-          },
-        },
-      },
-    },
-  });
-
-  const levelsOfAchievement = await prisma.levelsOfAchievement.findMany({
-    where: { institutionId },
-  });
-
-  const maxValue = Math.max(...levelsOfAchievement.map((l) => l.value), 0);
-
-  const transformedCores = cores.map((core) => {
-    const objectives = core.Objectives;
-    const possibleEvaluations = objectives.length * students.length;
-    
-    // Calculate advancement data
-    const advancementData = objectives.map((obj) =>
-      students.map((student) => {
-        const evaluation = obj.Evaluations.find((e) => e.studentId === student.id);
-        return evaluation ? evaluation.LevelsOfAchievement_Evaluations_levelOfAchievementIdToLevelsOfAchievement.value : 0;
-      })
-    );
-
-    const totalEvaluations = advancementData.flat().filter((v) => v > 0).length;
-    const totalValue = advancementData.flat().reduce((sum, val) => sum + val, 0);
-
-    const advancement =
-      totalEvaluations > 0 ? totalValue / (totalEvaluations * maxValue) : 0;
-    const completeness =
-      possibleEvaluations > 0 ? totalEvaluations / possibleEvaluations : 0;
-
-    return {
-      ...core,
-      advancement,
-      possibleEvaluations,
-      totalEvaluations,
-      completeness,
-    };
-  });
-
-  return JSON.parse(JSON.stringify(transformedCores));
+  const data = await getCoresAdvancementData(institutionId, classroomId, startDate, endDate);
+  return JSON.parse(JSON.stringify(computeCoresAdvancement(data, startDate, endDate)));
 }
 
 export const getCoresWithAdvancementForStudentAndMonth = async (institutionId, studentId, month) => {
