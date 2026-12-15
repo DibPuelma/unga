@@ -1,4 +1,4 @@
-import { getAllCoresWithAdvancement, getCore } from "db/core";
+import { computeCoresAdvancement, getCoresAdvancementData } from "db/core";
 import { sortBy } from "lodash";
 import moment from "moment-timezone";
 import { enumerateMonthsBetweenDates } from "src/helpers/dates";
@@ -264,10 +264,14 @@ export default class AdvancementCalculationService {
       totalEvaluations: core.totalEvaluations,
       possibleEvaluations: core.possibleEvaluations,
     })
+    // Load the evaluations once and cut them by month in memory. Querying once per month
+    // took ~25 s and ~1 GB on large classrooms, and the request failed with a 500.
+    const lastEndDate = moment().add(1, 'day').format('YYYY-MM-DD');
+    const advancementData = await getCoresAdvancementData(institutionId, classroomId, startDate, lastEndDate);
     for (let i = 0; i < months.length; i++) {
       const currentMonth = months[i];
-      const endDate = months[i + 1];
-      const coresWithAdvancement = await getAllCoresWithAdvancement(institutionId, classroomId, startDate, endDate);
+      const endDate = months[i + 1] || lastEndDate;
+      const coresWithAdvancement = computeCoresAdvancement(advancementData, startDate, endDate);
       if (i === months.length - 1) {
         cores = coresWithAdvancement.map((core) => ({
           id: core.id,
