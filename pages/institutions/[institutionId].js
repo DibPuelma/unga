@@ -6,11 +6,14 @@ import {
   Stack,
   Typography,
 } from '@mui/material';
-import { getEvaluationsByInstitution } from '/db/evaluation';
-import { getCores, getAllCoresWithAdvancement } from '/db/core';
+import { getCores } from '/db/core';
+import {
+  getEvaluationsForDashboard,
+  getObservationsForDashboard,
+  getPossibleEvaluationsForDashboard,
+} from '/db/dashboard';
 import { getLevelsOfAchievement } from '/db/levelsOfAchievement';
 import DefaultDict from '/src/helpers/dataStructures/DefaultDict';
-import { getObservationsByInstitution } from '/db/observation';
 import { getClassesByInstitution } from '/db/class';
 import LevelOfAchievementDistribution from '/src/components/charts/LevelOfAchievementDistribution';
 import { Check, KeyboardArrowUp, InsertCommentOutlined } from '@mui/icons-material';
@@ -61,10 +64,19 @@ export async function getServerSideProps(context) {
     }
   }
 
-  const observations = await getObservationsByInstitution(institutionId);
-  const evaluations = await getEvaluationsByInstitution(institutionId);
-  const levelsOfAchievement = await getLevelsOfAchievement(institutionId);
-  const allCores = await getCores(institutionId);
+  const [
+    observations,
+    evaluations,
+    levelsOfAchievement,
+    allCores,
+    possibleEvaluationsByClassroom,
+  ] = await Promise.all([
+    getObservationsForDashboard(institutionId),
+    getEvaluationsForDashboard(institutionId),
+    getLevelsOfAchievement(institutionId),
+    getCores(institutionId),
+    getPossibleEvaluationsForDashboard(institutionId, classrooms.map((classroom) => classroom.id)),
+  ]);
   const cores = allCores.filter((core) => !core.hide);
 
   const totalData = new DefaultDict(Number);
@@ -77,7 +89,7 @@ export async function getServerSideProps(context) {
       objectiveId,
       studentId,
       levelOfAchievement,
-      class: classroom,
+      classroom,
       core,
     } = evaluation;
     
@@ -110,7 +122,7 @@ export async function getServerSideProps(context) {
 
   for (const classroom of classrooms) {
     const { name: className } = classroom;
-    const classAdvancementByCore = await getAllCoresWithAdvancement(institutionId, classroom.id)
+    const classAdvancementByCore = possibleEvaluationsByClassroom[classroom.id] || [];
     classroomsData[`${className}.performance`] = classroomsData[`${className}.totalEvaluations`] > 0 && possibleLevelsOfAchievement > 0
       ? (classroomsData[`${className}.sum`] / classroomsData[`${className}.totalEvaluations`]) / possibleLevelsOfAchievement
       : 0;
@@ -140,7 +152,7 @@ export async function getServerSideProps(context) {
   });
 
   observations.forEach((observation) => {
-    const { class: classroom, core } = observation;
+    const { classroom, core } = observation;
     const className = classroom?.name;
     const coreName = core?.name;
     totalData.observations += 1;
