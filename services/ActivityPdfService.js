@@ -99,7 +99,7 @@ export const buildActivityHtml = (activity) => {
   </header>
   <h1>${escapeHtml(activity.name)}</h1>
   ${sections.join('\n')}
-  <footer>Experiencia de aprendizaje creada con Unga — app.unga.cl</footer>
+  <footer>Experiencia de aprendizaje creada con Unga — www.unga.cl</footer>
 </body>
 </html>`;
 };

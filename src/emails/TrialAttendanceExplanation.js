@@ -10,7 +10,7 @@ export const TrialAttendanceExplanationEmail = ({ firstName }) => (
       'Con registros diarios podras detectar patrones de inasistencia y actuar con mayor anticipacion.',
     ]}
     buttonText="Ir a asistencia"
-    buttonUrl="https://app.unga.cl/attendance"
+    buttonUrl="https://www.unga.cl"
   />
 );
 

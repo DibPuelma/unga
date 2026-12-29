@@ -1,7 +1,7 @@
 import React from 'react';
 import { BaseEmail } from './base';
 
-const appUrl = 'https://app.unga.cl/payments/individual-plan';
+const appUrl = 'https://www.unga.cl';
 
 export const TrialEndingReminderEmail = ({ firstName, paymentDate }) => (
   <BaseEmail

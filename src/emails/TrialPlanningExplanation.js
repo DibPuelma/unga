@@ -10,7 +10,7 @@ export const TrialPlanningExplanationEmail = ({ firstName }) => (
       'Al planificar tu semana en Unga veras rapidamente el valor de centralizar objetivos, actividades y seguimiento.',
     ]}
     buttonText="Empezar a planificar"
-    buttonUrl="https://app.unga.cl/planning"
+    buttonUrl="https://www.unga.cl"
   />
 );
 

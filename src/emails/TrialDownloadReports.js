@@ -10,7 +10,7 @@ export const TrialDownloadReportsEmail = ({ firstName }) => (
       'Los reportes te ayudan a comunicar resultados con claridad a familias y equipos de apoyo.',
     ]}
     buttonText="Ver reportes"
-    buttonUrl="https://app.unga.cl/reports"
+    buttonUrl="https://www.unga.cl"
   />
 );
 
