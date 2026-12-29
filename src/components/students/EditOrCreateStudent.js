@@ -6,6 +6,7 @@ import { DesktopDatePicker } from "@mui/x-date-pickers";
 import { validateRUT } from "src/helpers/validators/rutValidator";
 import axios from "axios";
 import { cleanDateToSendToDB, cleanDateForFrontend } from "src/helpers/businessLogic";
+import { isCompleteDate } from "src/helpers/dates";
 import UngaSelect from "../utils/UngaSelect";
 import { MixpanelContext } from "services/MixpanelContext";
 import { LoadingButton } from "@mui/lab";
@@ -42,6 +43,9 @@ export default function EditOrCreateStudent({
   );
   const [loading, setLoading] = useState(false);
   const [rutError, setRutError] = useState(false);
+  const [triedToSave, setTriedToSave] = useState(false);
+  const birthDateIncomplete = Boolean(student.birthDate) && !isCompleteDate(student.birthDate);
+  const showBirthDateError = (showErrors || triedToSave) && birthDateIncomplete;
 
   const handleBirthDateChange = (moment) => {
     const newStudent = { ...student, birthDate: moment };
@@ -67,6 +71,8 @@ export default function EditOrCreateStudent({
 
   const saveChangesToDB = async () => {
     if (!student.firstName || !student.lastName || (allowedClassrooms && !student.classroom)) return;
+    setTriedToSave(true);
+    if (birthDateIncomplete) return;
     setLoading(true);
     setRutError(false);
 
@@ -120,13 +126,14 @@ export default function EditOrCreateStudent({
         />
         <DesktopDatePicker
           label="Fecha de nacimiento"
-          inputFormat="DD/MM/yyyy"
+          inputFormat="DD/MM/YYYY"
           value={student.birthDate || ''}
           onChange={handleBirthDateChange}
           renderInput={(params) => (
             <TextField
               {...params}
-              error={false}
+              error={showBirthDateError}
+              helperText={showBirthDateError && 'Escribe la fecha completa (ej: 22/11/2020)'}
               fullWidth
               size="small"
             />

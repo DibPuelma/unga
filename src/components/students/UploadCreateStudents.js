@@ -10,6 +10,7 @@ import UngaCircularProgress from "../utils/UngaCircularProgress";
 import moment from "moment-timezone";
 import { DesktopDatePicker } from "@mui/x-date-pickers";
 import { cleanFromCSVTemplate } from "src/helpers/strings";
+import { isCompleteDate } from "src/helpers/dates";
 import Link from "src/Link";
 
 const NAME_TO_ERROR = {
@@ -109,10 +110,14 @@ export default function UploadCreateStudents({ institutionId, allowedClassrooms,
           error = true;
         }
       })
+      if (student.birthDate.value && !isCompleteDate(student.birthDate.value)) {
+        student.birthDate.error = NAME_TO_ERROR.birthDate;
+        error = true;
+      }
     })
     if (error) {
       setNewStudents(newStudentsCopy);
-      setFormError('Falta llenar algún campo');
+      setFormError('Falta llenar o corregir algún campo');
       setLoading(false);
       return;
     }
@@ -147,6 +152,7 @@ export default function UploadCreateStudents({ institutionId, allowedClassrooms,
   const handleBirthDateChange = (moment, i) => {
     const newStudentsCopy = [...newStudents];
     newStudentsCopy[i].birthDate.value = moment;
+    newStudentsCopy[i].birthDate.error = '';
     setNewStudents(newStudentsCopy);
   }
 
@@ -227,13 +233,14 @@ export default function UploadCreateStudents({ institutionId, allowedClassrooms,
                         <Grid item xs={35} md={7}>
                           <DesktopDatePicker
                             label="Fecha de nacimiento"
-                            inputFormat="DD/MM/yyyy"
+                            inputFormat="DD/MM/YYYY"
                             value={student.birthDate?.value ? moment(student.birthDate.value) : ''}
                             onChange={(moment) => handleBirthDateChange(moment, i)}
                             renderInput={(params) => (
                               <TextField
                                 {...params}
-                                error={false}
+                                error={Boolean(student.birthDate.error)}
+                                helperText={student.birthDate.error}
                                 fullWidth
                                 size="small"
                               />

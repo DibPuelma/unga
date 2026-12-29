@@ -20,6 +20,7 @@ import CoresAdvancementDetails from 'src/components/cores/CoresAdvancementDetail
 import CoresAdvancementSummary from 'src/components/cores/CoresAdvancementSummary';
 import moment from 'moment-timezone';
 import { DesktopDatePicker } from '@mui/x-date-pickers';
+import { isCompleteDate } from 'src/helpers/dates';
 import { useRouter } from 'next/router';
 import { serializeForNextProps } from 'src/helpers/businessLogic';
 
@@ -82,19 +83,19 @@ export default function Cores({ cores, classroom, institutionId, startDate: prop
       <Stack direction="row" mt={2} mb={4} gap={2}>
         <DesktopDatePicker
           label="Fecha de término"
-          inputFormat="DD-MM-yyyy"
+          inputFormat="DD-MM-YYYY"
           value={endDate}
           onChange={setEndDate}
           renderInput={(params) => (
             <TextField
               {...params}
-              error={false}
+              error={!isCompleteDate(endDate)}
               size="small"
               sx={{ width: { xs: '100%', sm: 250 } }}
             />
           )}
         />
-        <Button variant="contained" color="secondary" onClick={handleFilterDates}>Filtrar</Button>
+        <Button variant="contained" color="secondary" disabled={!isCompleteDate(endDate)} onClick={handleFilterDates}>Filtrar</Button>
       </Stack>
       <Tabs
         value={tabValue}

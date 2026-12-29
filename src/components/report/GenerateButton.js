@@ -9,6 +9,7 @@ import axios from "axios";
 import { useRouter } from "next/router";
 import { LoadingButton } from "@mui/lab";
 import { ExpandMoreOutlined } from "@mui/icons-material";
+import { isCompleteDate } from "src/helpers/dates";
 
 export default function GenerateReportButton({ fullWidth, classroomId, studentId }) {
   const router = useRouter();
@@ -54,11 +55,13 @@ export default function GenerateReportButton({ fullWidth, classroomId, studentId
   }
 
   const handleGenerateReport = async () => {
-    const formCompleted = Object.values(timePeriods).some((data) => data.show && data.date);
+    const shownPeriods = Object.values(timePeriods).filter((data) => data.show);
+    const formCompleted = shownPeriods.length > 0 && shownPeriods.every((data) => isCompleteDate(data.date));
     if (!formCompleted) {
       setFormError(true);
       return;
     }
+    setFormError(false);
     setReportLoading(true);
     try {
       await axios.patch(`/api/classrooms/${classroomId}/report-configuration/${classroomReportConfiguration.id}`, {
@@ -68,7 +71,8 @@ export default function GenerateReportButton({ fullWidth, classroomId, studentId
               ...acc,
               [timePeriod]: {
                 ...data,
-                date: data.date.format('YYYY-MM-DD')
+                // Hidden periods can keep an incomplete date the user can no longer see
+                date: (isCompleteDate(data.date) ? data.date : moment()).format('YYYY-MM-DD')
               },
             }),
             {}
@@ -120,13 +124,13 @@ export default function GenerateReportButton({ fullWidth, classroomId, studentId
                           <Stack>
                             <DesktopDatePicker
                               label={`Fecha de corte para ${data.name}`}
-                              inputFormat="DD/MM/yyyy"
+                              inputFormat="DD/MM/YYYY"
                               value={data.date}
                               onChange={(date) => handlePeriodDateChange(date, timePeriod)}
                               renderInput={(params) => (
                                 <TextField
                                   {...params}
-                                  error={false}
+                                  error={formError && !isCompleteDate(data.date)}
                                   size="small"
                                   sx={{ width: { xs: '100%', sm: 250 } }}
                                 />
@@ -205,7 +209,7 @@ export default function GenerateReportButton({ fullWidth, classroomId, studentId
             </Stack>
             {formError && (
               <Typography color="error" textAlign="center" variant="body2">
-                Debes seleccionar al menos 1 periodo y su fecha
+                Debes seleccionar al menos 1 periodo y escribir su fecha completa (ej: 30/12/2026)
               </Typography>
             )}
             <DialogActions>

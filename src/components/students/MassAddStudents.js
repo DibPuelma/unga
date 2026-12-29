@@ -4,6 +4,7 @@ import { LoadingButton } from "@mui/lab";
 import { Alert, Button, Divider, Grid, Snackbar, Stack, Typography } from "@mui/material";
 import EditOrCreateStudent from "./EditOrCreateStudent";
 import { validateRUT } from "src/helpers/validators/rutValidator";
+import { isCompleteDate } from "src/helpers/dates";
 import axios from "axios";
 
 export default function MassAddStudents({ classroom, onSave }) {
@@ -22,7 +23,7 @@ export default function MassAddStudents({ classroom, onSave }) {
     const newStudentsArray = Object.values(newStudents);
     for (let i = 0; i < newStudentsArray.length; i++) {
       const element = newStudentsArray[i];
-      if (!element.firstName || !element.lastName || (element.rut && !validateRUT(element.rut))) {
+      if (!element.firstName || !element.lastName || (element.rut && !validateRUT(element.rut)) || (element.birthDate && !isCompleteDate(element.birthDate))) {
         setFormErrors(true);
         setSaveLoading(false);
         return;
@@ -31,7 +32,7 @@ export default function MassAddStudents({ classroom, onSave }) {
     newStudentsArray.forEach((student) => {
       promises.push(axios.post(`/api/students`, {
         ...student,
-        birthDate: student.birthDate ? student.birthDate.format('yyyy-MM-DD') : null,
+        birthDate: student.birthDate ? student.birthDate.format('YYYY-MM-DD') : null,
         classroom: classroom.id,
       }))
     })
