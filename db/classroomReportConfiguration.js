@@ -1,5 +1,6 @@
 import prisma from './prisma';
 import moment from 'moment-timezone';
+import { repairTimePeriods } from 'src/helpers/reportDates';
 
 const getDefaultConfiguration = () => ({
   timePeriods: {
@@ -21,7 +22,7 @@ const flattenConfig = (config) => {
     id: config.id,
     classroomId: config.classroomId,
     institutionId: config.institutionId,
-    timePeriods: stored.timePeriods ?? defaults.timePeriods,
+    timePeriods: repairTimePeriods(stored.timePeriods ?? defaults.timePeriods),
     hideDate: stored.hideDate ?? defaults.hideDate,
     showAttendance: stored.showAttendance ?? defaults.showAttendance,
     showTeam: stored.showTeam ?? defaults.showTeam,
