@@ -30,10 +30,10 @@ export default function Index() {
           content="Crea experiencias de aprendizaje alineadas a las Bases Curriculares en segundos. 5 experiencias gratis, sin tarjeta."
         />
         <meta property="og:type" content="website" />
-        <meta property="og:url" content="https://app.unga.cl/" />
-        <meta property="og:image" content="https://app.unga.cl/logo-orange.png" />
+        <meta property="og:url" content="https://www.unga.cl/" />
+        <meta property="og:image" content="https://www.unga.cl/logo-orange.png" />
         <meta name="twitter:card" content="summary" />
-        <link rel="canonical" href="https://app.unga.cl/" />
+        <link rel="canonical" href="https://www.unga.cl/" />
       </Head>
       <LandingPage />
     </>

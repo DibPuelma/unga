@@ -1,7 +1,7 @@
 import React from 'react';
 import { BaseEmail } from './base';
 
-const appUrl = 'https://app.unga.cl';
+const appUrl = 'https://www.unga.cl';
 
 export const TeacherWelcomeEmail = ({ firstName }) => (
   <BaseEmail

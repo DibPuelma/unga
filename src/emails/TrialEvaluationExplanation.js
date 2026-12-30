@@ -10,7 +10,7 @@ export const TrialEvaluationExplanationEmail = ({ firstName }) => (
       'Puedes registrar evidencia en minutos y luego revisar resultados por estudiante o por curso.',
     ]}
     buttonText="Ir a evaluaciones"
-    buttonUrl="https://app.unga.cl/evaluations"
+    buttonUrl="https://www.unga.cl"
   />
 );
 
